@@ -1,10 +1,21 @@
 import re
+import os
+from openaicompatibleclient import OpenAICompatibleClient
+from system_prompt import AGENT_SYSTEM_PROMPT
+from get_weather import get_weather
+from get_attraction import get_attraction
 
-API_KEY = ""
-BASE_URL = ""
-MODEL_ID = ""
-TAVILY_API_KEY = ""
-os.environ["TAVILY_API_KEY"] = TAVILY_API_KEY
+available_tools = {
+    "get_weather": get_weather,
+    "get_attraction": get_attraction
+}
+
+# --- 1. 配置LLM客户端 ---
+# 请根据您使用的服务，将这里替换成对应的凭证和地址
+API_KEY = os.environ["OPENAI_API_KEY"]  # 从
+BASE_URL = os.environ["OPENAI_BASE_URL"]  # 从环境变量中获取    
+MODEL_ID = os.environ["MODEL_NAME"]  # 或者其他可用的模型ID
+TAVILY_API_KEY = os.environ["TAVILY_API_KEY"]  # 从环境变量中获取Tavily API Key
 
 llm = OpenAICompatibleClient(
     model=MODEL_ID,
@@ -12,53 +23,56 @@ llm = OpenAICompatibleClient(
     base_url=BASE_URL
 )
 
-user_prompt = input("请输入您的问题：")
-prompt_history = [f'用户请求:{user_prompt}']
-print(f'用户请求:{user_prompt}\n' + "=" * 40)
+# --- 2. 初始化 ---
+user_prompt = "你好，请帮我查询一下今天北京的天气，然后根据天气推荐一个合适的旅游景点。"
+prompt_history = [f"用户请求: {user_prompt}"]
 
-#运行主循环
-for i in range(5):
-    print(f'第{i+1}轮对话')
-    #构建prompt
+print(f"用户输入: {user_prompt}\n" + "="*40)
+
+# --- 3. 运行主循环 ---
+for i in range(5): # 设置最大循环次数
+    print(f"--- 循环 {i+1} ---\n")
+    
+    # 3.1. 构建Prompt
     full_prompt = "\n".join(prompt_history)
-    #调用llm生成回应
+    
+    # 3.2. 调用LLM进行思考
     llm_output = llm.generate(prompt=full_prompt, system_prompt=AGENT_SYSTEM_PROMPT)
-    #模型可能会输出多余的thought-action，需要截断
-    match = re.search(r"(Thought:.*?Action:.*?)(?=\n\s*(?:Thought:|Action:|Observation:)|\Z)",
-                       llm_output, re.DOTALL)
+    # 模型可能会输出多余的Thought-Action，需要截断
+    match = re.search(r'(Thought:.*?Action:.*?)(?=\n\s*(?:Thought:|Action:|Observation:)|\Z)', llm_output, re.DOTALL)
     if match:
         truncated = match.group(1).strip()
         if truncated != llm_output.strip():
             llm_output = truncated
-            print("检测到多余的Thought-Action，已截断")
-    print(f'模型输出:\n{llm_output}\n' + "=" * 40)
-    prompt_history.append(f'模型输出:{llm_output}')
-
-    #解析并执行任务
-    action_match = re.search(r"Action:\s*(.*)", llm_output, re.DOTALL)
+            print("已截断多余的 Thought-Action 对")
+    print(f"模型输出:\n{llm_output}\n")
+    prompt_history.append(llm_output)
+    
+    # 3.3. 解析并执行行动
+    action_match = re.search(r"Action: (.*)", llm_output, re.DOTALL)
     if not action_match:
-        observation = "未检测到Action，请确保你的回复严格遵循 Thought-Action 格式。"
+        observation = "错误: 未能解析到 Action 字段。请确保你的回复严格遵循 'Thought: ... Action: ...' 的格式。"
         observation_str = f"Observation: {observation}"
-        print(f'{observation_str}\n' + "=" * 40)
+        print(f"{observation_str}\n" + "="*40)
         prompt_history.append(observation_str)
         continue
-    action_str = action_match.group(1).strip() 
+    action_str = action_match.group(1).strip()
 
     if action_str.startswith("Finish"):
-        finial_answer = re.match(r"Finish\((.*)\)", action_str)
-        print(f'任务完成，最终答案: {finial_answer}')
+        final_answer = re.match(r"Finish\[(.*)\]", action_str).group(1)
+        print(f"任务完成，最终答案: {final_answer}")
         break
-
+    
     tool_name = re.search(r"(\w+)\(", action_str).group(1)
     args_str = re.search(r"\((.*)\)", action_str).group(1)
-    kwargs = dict(re.findall(r"(\w+)\s*=\s*'([^']*)'", args_str))
+    kwargs = dict(re.findall(r'(\w+)="([^"]*)"', args_str))
 
     if tool_name in available_tools:
         observation = available_tools[tool_name](**kwargs)
     else:
-        observation = f"未找到工具: {tool_name}，请确保工具名称正确。"
+        observation = f"错误:未定义的工具 '{tool_name}'"
 
-    #记录观察结果
+    # 3.4. 记录观察结果
     observation_str = f"Observation: {observation}"
-    print(f'{observation_str}\n' + "=" * 40)
+    print(f"{observation_str}\n" + "="*40)
     prompt_history.append(observation_str)

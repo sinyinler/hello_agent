@@ -18,7 +18,7 @@ class OpenAICompatibleClient:
                 {'role':'system','content':system_prompt},
                 {'role':'user','content':prompt}
             ]
-            response = self.cilent.chat.completions.create(
+            response = self.client.chat.completions.create(
                 model = self.model,
                 messages = messages,
                 stream = False  
